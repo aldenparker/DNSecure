@@ -4,14 +4,10 @@ name: build-ipa
 on:
   workflow_dispatch:
     inputs:
-      repository:
-        description: Repository to build (owner/name). Defaults to the upstream project so you always get its latest code.
-        default: kkebo/DNSecure
-        required: true
       ref:
-        description: Branch, tag, or commit to build
-        default: main
-        required: true
+        description: Branch, tag, or commit of this repo to build (empty = the branch you run it from)
+        default: ''
+        required: false
 permissions: {}
 defaults:
   run:
@@ -26,7 +22,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          repository: ${{ inputs.repository }}
           ref: ${{ inputs.ref }}
           persist-credentials: false
       - name: Show toolchain
@@ -54,8 +49,6 @@ jobs:
           (cd "$work" && zip -qry "$RUNNER_TEMP/DNSecure.ipa" Payload)
           ls -lh "$RUNNER_TEMP/DNSecure.ipa"
       - name: Publish release
-        env:
-          SOURCE_REPO: ${{ inputs.repository }}
         run: |
           sha=$(git rev-parse --short HEAD)
           version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \
@@ -70,6 +63,6 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
               --title "DNSecure ${version} (${sha}, unsigned)" \
-              --notes "Unsigned build of ${SOURCE_REPO}@$(git rev-parse HEAD). Sign it yourself before installing." \
+              --notes "Unsigned build of ${GITHUB_REPOSITORY}@$(git rev-parse HEAD). Sign it yourself before installing." \
               --latest
           fi
