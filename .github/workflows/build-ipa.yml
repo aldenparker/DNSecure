@@ -1,0 +1,75 @@
+name: build-ipa
+# Builds an UNSIGNED .ipa and publishes it as a GitHub release in this repo.
+# Sign/sideload it yourself (AltStore, SideStore, Sideloadly, TrollStore, ...).
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: Repository to build (owner/name). Defaults to the upstream project so you always get its latest code.
+        default: kkebo/DNSecure
+        required: true
+      ref:
+        description: Branch, tag, or commit to build
+        default: main
+        required: true
+permissions: {}
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+jobs:
+  build:
+    runs-on: macos-26
+    permissions:
+      contents: write  # needed to create the release
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          git log -1 --format='Building %H (%cs) %s'
+      - name: Archive (unsigned)
+        run: |
+          xcodebuild archive \
+            -project DNSecure.xcodeproj \
+            -scheme DNSecure \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/DNSecure.xcarchive" \
+            -disableAutomaticPackageResolution \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            -quiet
+      - name: Package .ipa
+        run: |
+          work="$RUNNER_TEMP/ipa"
+          mkdir -p "$work/Payload"
+          cp -R "$RUNNER_TEMP/DNSecure.xcarchive/Products/Applications/DNSecure.app" "$work/Payload/"
+          (cd "$work" && zip -qry "$RUNNER_TEMP/DNSecure.ipa" Payload)
+          ls -lh "$RUNNER_TEMP/DNSecure.ipa"
+      - name: Publish release
+        env:
+          SOURCE_REPO: ${{ inputs.repository }}
+        run: |
+          sha=$(git rev-parse --short HEAD)
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \
+            "$RUNNER_TEMP/DNSecure.xcarchive/Products/Applications/DNSecure.app/Info.plist")
+          tag="v${version}-${sha}"
+          cp "$RUNNER_TEMP/DNSecure.ipa" "$RUNNER_TEMP/DNSecure-${version}-${sha}.ipa"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" "$RUNNER_TEMP/DNSecure-${version}-${sha}.ipa" \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" "$RUNNER_TEMP/DNSecure-${version}-${sha}.ipa" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "DNSecure ${version} (${sha}, unsigned)" \
+              --notes "Unsigned build of ${SOURCE_REPO}@$(git rev-parse HEAD). Sign it yourself before installing." \
+              --latest
+          fi
